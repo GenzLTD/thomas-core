@@ -19,12 +19,15 @@ def _resolve_user(db, source: str, payload: dict):
                        mapped via users.supabase_uid, auto-created/bound on
                        first sight (email matching covers legacy users).
     Returns user dict or None.
+
+    US1 agc-release-readiness: users.deleted_at 非 NULL（已注销/匿名化）的账号
+    视同不存在 —— 返回 None → require_auth 401。注销后存量 JWT 因此全部天然失效。
     """
     if source == "supabase":
         supabase_uid = payload.get("sub", "")
         user = db.get_user_by_supabase_uid(supabase_uid) if supabase_uid else None
         if user:
-            return user
+            return None if user.get("deleted_at") else user
         # First contact: create local user or bind to a legacy email account
         email = payload.get("email") or ""
         name = (payload.get("user_metadata") or {}).get("full_name") or ""
@@ -35,8 +38,9 @@ def _resolve_user(db, source: str, payload: dict):
         except Exception as e:  # keep auth non-fatal on mapping edge cases
             current_app.logger.warning(f"[auth] supabase user mapping failed: {e}")
             return None
-        return user
-    return db.get_user_by_id(payload.get("sub", ""))
+        return None if (user and user.get("deleted_at")) else user
+    user = db.get_user_by_id(payload.get("sub", ""))
+    return None if (user and user.get("deleted_at")) else user
 
 
 def require_auth(f):
